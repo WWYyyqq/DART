@@ -1,0 +1,34 @@
+{
+  "schema_version": "diagnosis-v1",
+  "model": {
+    "name": "DART",
+    "full_name": "Dynamic Anomaly Recognition and source Tracing",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "eadro_raw": "/mnt/d/Users/wyq/shiyan/Eadro/chunks",
+    "d1_raw": "/mnt/d/Users/wyq/shiyan/Eadro/chunks/Aiops-Dataset",
+    "d1_processed": "/home/wyq111/shiyan/DeepHunt/data/D1/D1",
+    "d1_weighted": "/home/wyq111/shiyan/DeepHunt/REACR-RCA/data/D1_weighted",
+    "reacr_source": "/home/wyq111/shiyan/DeepHunt/REACR-RCA",
+    "tgsphere_source": "/home/wyq111/shiyan/Eadro/TGSphere-main_TCS_v1",
+    "session_split": "/home/wyq111/shiyan/TGSphere_REACR/results/proposed_session_split.json"
+  },
+  "datasets": {
+    "SN": {"bucket_seconds": 10, "detection_steps": 3, "localization_steps": 12},
+    "TT": {"bucket_seconds": 60, "detection_steps": 3, "localization_steps": 10},
+    "D1": {
+      "bucket_seconds": 60, "detection_steps": 5, "localization_steps": 10,
+      "observation_backend": "raw",
+      "event_horizon_seconds": 600,
+      "normal_guard_seconds": 600,
+      "day_split": {"2022-05-01": "train", "2022-05-03": "train", "2022-05-05": "train", "2022-05-07": "validation", "2022-05-09": "test"}
+    }
+  },
+  "training": {
+    "seed": 20261109, "batch_size": 8, "epochs": 20,
+    "learning_rate": 0.001, "anomaly_fraction": 0.1,
+    "threshold_percentile": 99.0, "cabl_weight": 0.5, "cabl_margin": 1.0,
+    "normal_auxiliary_weight": 0.1, "explanation_loss_weight": 0.1
+  }
+}

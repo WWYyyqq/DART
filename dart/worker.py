@@ -15,21 +15,30 @@ def main():
     p.add_argument('--output', required=True, type=Path)
     p.add_argument('--device', default='cpu')
     p.add_argument('--epochs', type=int)
+    p.add_argument('--detector-backend', choices=('cabl', 'amplitude'), default='cabl')
     args = p.parse_args()
-    import torch
-    torch.set_num_threads(1)
-    if args.device.startswith('cuda') and not torch.cuda.is_available():
-        raise ValueError('CUDA requested but unavailable; choose --device cpu explicitly')
+    amplitude = args.detector_backend == 'amplitude'
+    if amplitude and (args.stage != 'detector' or args.dataset != 'D1' or args.device != 'cpu'):
+        p.error('The amplitude backend requires the D1 detector on CPU')
+    if not amplitude:
+        import torch
+        torch.set_num_threads(1)
+        if args.device.startswith('cuda') and not torch.cuda.is_available():
+            raise ValueError('CUDA requested but unavailable; choose --device cpu explicitly')
     config = read_config(args.config)
     verify_sources(config)
     check_recipe(config, args.dataset)
     save_json(args.output / 'run_status.json', {'status': 'running', 'stage': args.stage, 'command': args.command})
     try:
-        if args.stage == 'detector':
-            from .detector import run
+        if amplitude:
+            from .amplitude import run
+            result = run(config, args.command, args.output)
         else:
-            from .localizer import run
-        result = run(config, args.dataset, args.command, args.output, args.device, args.epochs)
+            if args.stage == 'detector':
+                from .detector import run
+            else:
+                from .localizer import run
+            result = run(config, args.dataset, args.command, args.output, args.device, args.epochs)
     except Exception as exc:
         save_json(args.output / 'run_status.json', {'status': 'failed', 'error': repr(exc)})
         raise

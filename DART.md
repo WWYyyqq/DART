@@ -1,8 +1,8 @@
 # DART：动态异常识别与故障源追踪
 
-**DART — Dynamic Anomaly Recognition and source Tracing**，当前默认代码版本为 `0.2.0`。
+**DART — Dynamic Anomaly Recognition and source Tracing**，当前默认代码版本为 `0.3.0`，各版本差异见[变更记录](CHANGELOG.md)。
 
-DART保留两个原方法的核心算法。TGSphere负责多模态时空编码、SVDD正常紧致约束和均值CABL边界校准；REACR V3.1负责正常动态学习、时滞关系、源/响应角色、候选源解释和SEC统计证据融合。名称中的source Tracing描述观测证据上的故障源追踪。
+DART保留两个原方法的核心算法。SN 和 TT 的 TGSphere 检测采用多模态时空编码、SVDD 正常紧致约束和均值 CABL 边界校准。D1 默认采用幅值统计和 Extra Trees 集成检测；REACR V3.1负责正常动态学习、时滞关系、源/响应角色、候选源解释和SEC统计证据融合。名称中的source Tracing描述观测证据上的故障源追踪。
 
 两侧保留各自原生输入视图，不强制共享聚合向量、编码器或潜在空间。默认入口为 `run.sh → dart`，历史 `diagnosis` 实现不进入默认训练路径。
 

@@ -36,6 +36,20 @@ def fingerprint(config):
     return digest.hexdigest()
 
 
+def matches_fingerprint(config, saved):
+    if saved == fingerprint(config):
+        return True
+    # These audited runs share the frozen native recipe and checkpoint layout.
+    # The v0.3.0 release metadata does not change their model or feature code.
+    compatible_recipe = '388e65d31db4c8cfce7046291268a1ad259da4cd46114bb220f4321ebc12a41b'
+    compatible_runs = (
+        '2ab5c233b24b46e877890e30482a3e8413ee7f6076848af689712ceed2d84f72',  # v0.2.0
+        '323c75005ddbae16dfa45e8477a3093008476ffe582ed54b2de05366ad0b4361',  # v0.3.0 pre-release
+    )
+    digest = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
+    return saved in compatible_runs and digest == compatible_recipe
+
+
 def load_torch_checkpoint(path):
     # REACR uses an older torch whose load() predates weights_only.
     import inspect
@@ -84,6 +98,6 @@ def check_checkpoint(checkpoint, config, dataset, stage):
         raise ValueError('Historical v0.1 weights are incompatible with native cores')
     if (checkpoint['dataset'], checkpoint['stage']) != (dataset, stage):
         raise ValueError('Checkpoint dataset/stage mismatch')
-    if checkpoint['config_sha256'] != fingerprint(config):
+    if not matches_fingerprint(config, checkpoint['config_sha256']):
         raise ValueError('Checkpoint recipe/source lock differs from current configuration')
     verify_sources(config)

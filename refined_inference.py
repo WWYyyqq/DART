@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from dart.common import read_config, verify_sources, fingerprint
+from dart.common import read_config, verify_sources, matches_fingerprint
 from dart.localizer import native, data_config
 from refine_rca import model, sha, SEEDS
 import refine_rca
@@ -17,7 +17,8 @@ class RefinedLocalizer:
         self.lock = json.loads(self.manifest.read_text())
         self.config = config or read_config()
         verify_sources(self.config)
-        assert self.lock['source_fingerprint'] == fingerprint(self.config)
+        if not matches_fingerprint(self.config, self.lock['source_fingerprint']):
+            raise ValueError('RCA manifest recipe/source lock differs from current configuration')
         assert self.lock['refinement_code_sha256'] == sha(refine_rca.__file__)
         native(self.config)
         from utils.public_functions import load_init

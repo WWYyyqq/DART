@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from dart.common import ROOT, check_recipe, read_config, verify_sources
+from dart.common import ROOT, check_recipe, matches_fingerprint, read_config, verify_sources
 
 
 class NativeContractTests(unittest.TestCase):
@@ -31,10 +31,45 @@ class NativeContractTests(unittest.TestCase):
             subprocess.run([str(ROOT / 'run.sh'), 'plan', '--dataset', 'D3', '--output', output],
                            check=True, cwd=ROOT, capture_output=True, text=True)
             plan = json.loads((Path(output) / 'plan.json').read_text())
+            self.assertEqual(plan['model']['version'], '0.3.0')
             self.assertEqual(len(plan['jobs']), 2)
             self.assertEqual({j['dataset'] for j in plan['jobs']}, {'D1'})
             self.assertTrue(all('dart.worker' in j['command'] for j in plan['jobs']))
             self.assertFalse(plan['data_copied'])
+            detector, localizer = plan['jobs']
+            self.assertEqual(detector['backend'], 'amplitude')
+            self.assertEqual(detector['device'], 'cpu')
+            self.assertEqual(localizer['backend'], 'reacr')
+
+    def test_mixed_plan_keeps_amplitude_on_cpu_and_can_replay_cabl(self):
+        with tempfile.TemporaryDirectory() as output:
+            cmd = [str(ROOT / 'run.sh'), 'plan', '--dataset', 'SN', 'D1',
+                   '--device', 'cuda:0', '--epochs', '1', '--output', output]
+            subprocess.run(cmd, check=True, cwd=ROOT, capture_output=True, text=True)
+            jobs = json.loads((Path(output) / 'plan.json').read_text())['jobs']
+            sn_detector, _, d1_detector, d1_localizer = jobs
+            self.assertEqual((sn_detector['backend'], sn_detector['device']), ('cabl', 'cuda:0'))
+            self.assertEqual((d1_detector['backend'], d1_detector['device']), ('amplitude', 'cpu'))
+            self.assertNotIn('--epochs', d1_detector['command'])
+            self.assertEqual(d1_localizer['device'], 'cuda:0')
+            subprocess.run(cmd + ['--d1-detector', 'cabl'], check=True,
+                           cwd=ROOT, capture_output=True, text=True)
+            d1_detector = json.loads((Path(output) / 'plan.json').read_text())['jobs'][2]
+            self.assertEqual((d1_detector['backend'], d1_detector['device']), ('cabl', 'cuda:0'))
+            self.assertIn('--epochs', d1_detector['command'])
+
+    def test_audited_checkpoint_locks_require_original_recipe(self):
+        versions = (
+            '2ab5c233b24b46e877890e30482a3e8413ee7f6076848af689712ceed2d84f72',
+            '323c75005ddbae16dfa45e8477a3093008476ffe582ed54b2de05366ad0b4361',
+        )
+        config = read_config()
+        altered = copy.deepcopy(config)
+        altered['datasets']['D1']['detector']['parameters']['split_seed'] += 1
+        for saved in versions:
+            with self.subTest(saved=saved):
+                self.assertTrue(matches_fingerprint(config, saved))
+                self.assertFalse(matches_fingerprint(altered, saved))
 
     def test_mean_cabl_numerics_and_unmodified_convolutions(self):
         code = r'''

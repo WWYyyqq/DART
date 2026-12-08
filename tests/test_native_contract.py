@@ -6,22 +6,46 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from dart.common import ROOT, check_recipe, matches_fingerprint, read_config, verify_sources
+from dart import __version__
+from dart.common import (DEFAULT_CONFIG, HISTORICAL_CONFIG, ROOT, TUNED_BASELINE_CONFIG,
+                         UNIFIED_BASELINE_CONFIG, check_recipe, matches_fingerprint, read_config, verify_sources)
 
 
 class NativeContractTests(unittest.TestCase):
     def test_all_frozen_recipes_and_source_hashes(self):
-        config = read_config()
+        config = read_config(DEFAULT_CONFIG)
         verify_sources(config)
+        historical = read_config(HISTORICAL_CONFIG)
         for name in ('SN', 'TT', 'D1'):
-            check_recipe(config, name)
+            with self.subTest(dataset=name):
+                check_recipe(config, name)
+                check_recipe(historical, name)
+                recipe = config['datasets'][name]
+                self.assertEqual(recipe['detector']['parameters']['selection_normal_source'], 'training')
+                self.assertFalse(recipe['localizer']['parameters']['enable_modality_gate'])
+        self.assertEqual(config['datasets']['TT'], historical['datasets']['TT'])
+        self.assertEqual(config['datasets']['SN']['detector']['parameters']['threshold_percentile'], 95)
+        self.assertEqual(config['datasets']['SN']['localizer']['neural_base_weight'], 0.35)
+        self.assertEqual(config['datasets']['D1']['detector']['parameters']['anomaly_ratio'], 0.605)
+        self.assertTrue(config['datasets']['D1']['detector']['parameters']['use_metric_local_score'])
+        self.assertTrue(config['datasets']['D1']['detector']['parameters']['use_discriminative_head'])
+        self.assertEqual(config['datasets']['D1']['detector']['threshold_normal_source'], 'validation')
+        self.assertEqual(config['datasets']['D1']['detector']['parameters']['threshold_percentile'], 82.5)
+        detector = config['datasets']['D1']['detector']
+        baseline = read_config(TUNED_BASELINE_CONFIG)['datasets']['D1']['detector']
+        self.assertEqual(detector['data'], baseline['data'])
+        self.assertNotEqual(detector['cabl_data'], detector['data'])
+        self.assertEqual(config['datasets']['D1']['localizer']['calibration']['n_estimators'], 500)
+        self.assertEqual(historical['datasets']['D1']['detector']['parameters']['selection_normal_source'],
+                         'validation')
+        self.assertTrue(historical['datasets']['D1']['localizer']['parameters']['enable_modality_gate'])
 
     def test_reject_pointwise_margin_and_missing_reacr_loss(self):
         for section, key, value in [('detector', 'contrastive_mode', 'sample_joint'),
                                     ('detector', 'metric_kernel_sizes', [1, 1]),
                                     ('localizer', 'event_chain_loss_weight', 0),
                                     ('localizer', 'normal_pretrain_epochs', 0)]:
-            config = copy.deepcopy(read_config())
+            config = copy.deepcopy(read_config(DEFAULT_CONFIG))
             config['datasets']['SN'][section]['parameters'][key] = value
             with self.assertRaises(ValueError):
                 check_recipe(config, 'SN')
@@ -31,45 +55,55 @@ class NativeContractTests(unittest.TestCase):
             subprocess.run([str(ROOT / 'run.sh'), 'plan', '--dataset', 'D3', '--output', output],
                            check=True, cwd=ROOT, capture_output=True, text=True)
             plan = json.loads((Path(output) / 'plan.json').read_text())
-            self.assertEqual(plan['model']['version'], '0.3.0')
+            self.assertEqual(plan['model']['version'], __version__)
             self.assertEqual(len(plan['jobs']), 2)
             self.assertEqual({j['dataset'] for j in plan['jobs']}, {'D1'})
             self.assertTrue(all('dart.worker' in j['command'] for j in plan['jobs']))
             self.assertFalse(plan['data_copied'])
             detector, localizer = plan['jobs']
-            self.assertEqual(detector['backend'], 'amplitude')
+            self.assertEqual(detector['backend'], 'cabl')
             self.assertEqual(detector['device'], 'cpu')
             self.assertEqual(localizer['backend'], 'reacr')
 
-    def test_mixed_plan_keeps_amplitude_on_cpu_and_can_replay_cabl(self):
+    def test_all_datasets_use_cabl_by_default_and_amplitude_remains_opt_in(self):
         with tempfile.TemporaryDirectory() as output:
-            cmd = [str(ROOT / 'run.sh'), 'plan', '--dataset', 'SN', 'D1',
+            cmd = [str(ROOT / 'run.sh'), 'plan', '--dataset', 'SN', 'TT', 'D1',
                    '--device', 'cuda:0', '--epochs', '1', '--output', output]
             subprocess.run(cmd, check=True, cwd=ROOT, capture_output=True, text=True)
-            jobs = json.loads((Path(output) / 'plan.json').read_text())['jobs']
-            sn_detector, _, d1_detector, d1_localizer = jobs
-            self.assertEqual((sn_detector['backend'], sn_detector['device']), ('cabl', 'cuda:0'))
+            plan_path = Path(output) / 'plan.json'
+            plan = json.loads(plan_path.read_text())
+            self.assertEqual(read_config(plan['config']), read_config(DEFAULT_CONFIG))
+            for detector, localizer in zip(plan['jobs'][::2], plan['jobs'][1::2]):
+                self.assertEqual((detector['backend'], detector['device']), ('cabl', 'cuda:0'))
+                self.assertIn('--epochs', detector['command'])
+                self.assertEqual((localizer['backend'], localizer['device']), ('reacr', 'cuda:0'))
+            subprocess.run(cmd + ['--d1-detector', 'amplitude', '--config', str(HISTORICAL_CONFIG)],
+                           check=True, cwd=ROOT, capture_output=True, text=True)
+            plan = json.loads(plan_path.read_text())
+            self.assertEqual(plan['config'], str(HISTORICAL_CONFIG))
+            d1_detector = plan['jobs'][4]
             self.assertEqual((d1_detector['backend'], d1_detector['device']), ('amplitude', 'cpu'))
             self.assertNotIn('--epochs', d1_detector['command'])
-            self.assertEqual(d1_localizer['device'], 'cuda:0')
-            subprocess.run(cmd + ['--d1-detector', 'cabl'], check=True,
-                           cwd=ROOT, capture_output=True, text=True)
-            d1_detector = json.loads((Path(output) / 'plan.json').read_text())['jobs'][2]
-            self.assertEqual((d1_detector['backend'], d1_detector['device']), ('cabl', 'cuda:0'))
-            self.assertIn('--epochs', d1_detector['command'])
 
     def test_audited_checkpoint_locks_require_original_recipe(self):
         versions = (
             '2ab5c233b24b46e877890e30482a3e8413ee7f6076848af689712ceed2d84f72',
             '323c75005ddbae16dfa45e8477a3093008476ffe582ed54b2de05366ad0b4361',
+            'cc1346daa5e5833ce320d95390ed35bd4c6ac2d65db110d22e7b2f87df32cdc7',
         )
-        config = read_config()
+        config = read_config(HISTORICAL_CONFIG)
         altered = copy.deepcopy(config)
         altered['datasets']['D1']['detector']['parameters']['split_seed'] += 1
         for saved in versions:
             with self.subTest(saved=saved):
                 self.assertTrue(matches_fingerprint(config, saved))
                 self.assertFalse(matches_fingerprint(altered, saved))
+                self.assertFalse(matches_fingerprint(read_config(DEFAULT_CONFIG), saved))
+
+    def test_untuned_unified_checkpoint_requires_its_original_recipe(self):
+        saved = '74b9f5dbe8d7ec3a919e34d71d5206cdb3329353daae84fd7b7ef1d6712e848d'
+        self.assertTrue(matches_fingerprint(read_config(UNIFIED_BASELINE_CONFIG), saved))
+        self.assertFalse(matches_fingerprint(read_config(DEFAULT_CONFIG), saved))
 
     def test_mean_cabl_numerics_and_unmodified_convolutions(self):
         code = r'''

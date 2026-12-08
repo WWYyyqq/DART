@@ -2,15 +2,18 @@
 
 GitHub代码快照的依赖、路径配置与运行方式见[环境与迁移说明](GITHUB_SETUP.md)。数据和模型产物保存在本地，不随代码上传。
 
-**当前发布版本为 v0.3.0。** 版本差异见[变更记录](CHANGELOG.md)。
+**当前发布版本为 v0.4.0。** 版本差异见[变更记录](CHANGELOG.md)。
 
-当前 `run.sh` 默认使用 **D1 幅值检测 + REACR V3.1 定位**。SN 和 TT 仍使用原生 TGSphere 均值 CABL 检测；所有数据集的定位仍使用 REACR V3.1 与 SEC。D1 幅值检测从原有的日志、指标、链路与动态图窗口计算统计特征，在 CPU 上训练五种子 Extra Trees 并等权融合。阈值由训练和验证窗口的五折分组折外预测确定，最终测试使用原有测试划分。需要复现原始 D1 弱监督检测配方时，传入 `--d1-detector cabl`。
+默认 `run.sh` 对 SN、TT 和 D1 使用同一套检测与定位主流程。检测采用 TGSphere 均值 CABL，以训练集正常样本和验证集异常样本选择模型，并由指定的正常样本分数确定阈值。定位采用关闭模态门控的 REACR V3.1，由 SEC 校准并输出候选根因排序。各数据集使用各自的输入特征、数据划分和校准参数。
 
 - [核心恢复说明与验证](DART_CORE_RESTORATION.md)
-- [原生配置与源码哈希](configs/dart_native.json)
+- [默认检测配方](configs/dart_detection_tuned.json)
+- [首轮数据集调优配置](configs/dart_tuned.json)
+- [调优前的统一流程对照](configs/dart_unified.json)
+- [历史原生配置与源码哈希](configs/dart_native.json)
 - [历史原生 CABL 完整重跑报告](DART_V02_FULL_RUN_REPORT.md)
 
-定位恢复实验：复用原REACR固定种子0权重和原锁定配方，Top-1为SN **66.67%**、TT **77.78%**、D1 **90.48%**。另行验证调参的候选未稳定超过该原生恢复对照，全部结果见[Top-1实验报告](DART_RCA_TOP1_REPORT.md)。通过 `./run.sh restore-rca --output 新目录` 导出清单，再使用 `RefinedLocalizer`；原默认训练入口与旧结果保留。
+定位恢复实验：复用原REACR固定种子0权重和原锁定配方，Top-1为SN **66.67%**、TT **77.78%**、D1 **90.48%**。另行验证调参的候选未稳定超过该原生恢复对照，全部结果见[Top-1实验报告](DART_RCA_TOP1_REPORT.md)。通过 `./run.sh restore-rca --output 新目录` 导出清单，再使用 `RefinedLocalizer`；该命令使用历史原生配置。
 
 ## 运行
 
@@ -23,21 +26,29 @@ cd /home/wyq111/shiyan/TGSphere_REACR
 # 读取原缓存，导出小型样本/划分清单，不导出数据集
 ./run.sh prepare --dataset SN TT D1 --output results/native_prepare
 
-# 小样本入口检查：CABL 和定位各训练1轮，D1 幅值拟合单个树集成模型
-# 不执行测试集推理，仅验证训练/验证/SEC/权重重载
+# 小样本入口检查，三个数据集各训练一轮 CABL 和定位模型
 ./run.sh smoke --dataset SN TT D1 --output results/native_smoke_new
 
-# SN/TT 使用 CABL，D1 使用幅值检测；定位使用原生 REACR
+# 三个数据集使用统一流程，直接运行 D1 时可只传 --dataset D1
 ./run.sh train --dataset SN TT D1 --output results/native_training_new
 
-# 复现 D1 的历史 CABL 对照
-./run.sh train --dataset D1 --stage detector --d1-detector cabl --device cuda:0 --output results/d1_cabl
+# 复现历史 v0.3.0 的 D1 幅值检测对照
+./run.sh train --dataset D1 --stage detector --config configs/dart_native.json \
+  --d1-detector amplitude --output results/d1_v030_amplitude
 
 # 可单独验证某一模块；D3 是 D1 的别名
 ./run.sh train --dataset D3 --stage localizer --output results/native_d1_rca_new
 ```
 
 `--epochs 1` 只影响神经训练阶段。D1 幅值分支将模型保存为 `detector.joblib`，并导出阈值选择记录、逐种子指标及 `test_predictions.csv`。可通过 `dart.amplitude.restore` 和 `predict_scores` 对已有同格式 D1 窗口评分。每次选择新的输出目录，程序会拒绝覆盖既有 checkpoint。两个模块在独立的现有 Python 环境中运行，日志为各输出目录下的 `worker.log`，不安装新环境。
+
+## 验证集调优
+
+CABL 和 REACR + SEC 主流程共用。SN 使用训练集正常分数第 95 百分位，TT 沿用历史参数。D1 使用原图和遥测特征，追加 64 个幅值统计通道，在训练划分内完成特征筛选及缩放。检测保留均值 CABL，并启用原生局部指标分数和时序判别头。D1 以 115 个训练异常窗口参与训练，由验证集正常分数第 82.5 百分位确定阈值。定位沿用首轮调优配置。
+
+单次锁定测试中，SN、TT、D1 的检测 F1 分别为 94.34%、93.56%、88.89%，独立定位 A@1 为 66.67%、75.56%、90.48%。SN 的召回率为 94.34%，60 个正常测试窗口中误报 3 个。D1 的召回率为 95.24%，41 个正常测试窗口中误报 12 个。测试预测与配方锁位于本地 `results/dart_detection_target_20261208_200706/` 及同名的 `_fulltrain` 目录。
+
+如需重建默认 D1 幅值视图，使用配置中的检测 Python 环境执行 `prepare_d1_detection_view.py --output <新目录>`，再将本地配置中 D1 的 `cabl_data` 指向新目录。
 
 ## 数据与评测范围
 

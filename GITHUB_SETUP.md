@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-DART v0.3.0 默认在 D1 使用幅值统计检测，在 SN、TT 使用原生 TGSphere CABL。定位使用 REACR V3.1。共同划分下的告警触发评测尚未完成。`diagnosis/`保留v0.1历史代码；`dart/`是当前默认核心入口。
+DART v0.4.0 对 SN、TT 和 D1 默认使用均值 CABL 检测与 REACR V3.1 + SEC 定位。D1 的默认检测配方需要额外生成幅值特征缓存。检测指标按窗口计算，定位指标按给定故障案例计算。`diagnosis/` 保留 v0.1 历史代码，`dart/` 提供当前默认入口。
 
 发布版本由 `./run.sh --version` 和 Git 标签标识。冻结配置保留历史原生配方和源码哈希，checkpoint 数据格式仍为 `dart-native-v2`。克隆到其他电脑后需要配置路径并准备依赖；此仓库不是下载后即可独立训练的数据与环境整包。
 
@@ -36,12 +36,16 @@ DART v0.3.0 默认在 D1 使用幅值统计检测，在 SN、TT 使用原生 TGS
 
 1. 准备匹配的外部源码、Python环境与已有数据缓存。无需复制数据到本仓库，可通过绝对路径引用。
 2. 将`configs/dart_native.json`复制为被忽略的`configs/dart_native.local.json`，调整`paths`、各数据集的`data`与`data_config`以及`source_sha256`中的文件路径。相关`recipe_source`和`calibration_source`是实验来源路径，也应指向实际记录。
-3. 启动时设置入口Python并传入本地配置，例如：
+3. 使用检测环境构建 D1 幅值特征缓存。预处理程序读取上一步配置的原始检测缓存，并仅使用训练划分拟合特征变换。
 
 ```bash
-DIAGNOSIS_PYTHON=/path/to/reacr-env/bin/python \
-  ./run.sh plan --config configs/dart_native.local.json \
-  --dataset SN TT D1 --output results/new_plan
+/path/to/tgsphere-env/bin/python prepare_d1_detection_view.py --config configs/dart_native.local.json --output results/d1_cabl_view
+```
+
+4. 复制 `configs/dart_detection_tuned.json` 为 `configs/dart_tuned.local.json`，将 `base` 改为 `dart_native.local.json`，并将 D1 的 `cabl_data` 改为上一步生成目录的绝对路径。
+
+```bash
+DIAGNOSIS_PYTHON=/path/to/reacr-env/bin/python ./run.sh plan --config configs/dart_tuned.local.json --dataset SN TT D1 --output results/new_plan
 ```
 
 改变路径或配置会改变checkpoint指纹；旧checkpoint需在其原环境与配置下加载，或在新配置下重新训练。`restore-rca`和`refine-rca`还需要原REACR实验目录中的神经权重、运行配置与校准记录，GitHub仓库中不包含这些产物。

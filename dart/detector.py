@@ -22,9 +22,10 @@ def native(config):
 
 
 def arguments(source, recipe, device, epochs=None):
+    data = recipe.get('cabl_data', recipe['data'])
     previous = sys.argv
     try:
-        sys.argv = ['dart-tgsphere', '--data', recipe['data']]
+        sys.argv = ['dart-tgsphere', '--data', data]
         defaults = source.parse_args()
     finally:
         sys.argv = previous
@@ -33,7 +34,7 @@ def arguments(source, recipe, device, epochs=None):
     for key, value in recipe['parameters'].items():
         if hasattr(defaults, key):
             setattr(defaults, key, value)
-    defaults.data = recipe['data']
+    defaults.data = data
     defaults.dataset_name = recipe['dataset_name']
     defaults.gpu = device.startswith('cuda')
     if epochs is not None:
@@ -70,6 +71,7 @@ def run(config, name, command, output, device='cpu', epochs=None):
     from strict_protocol import (build_split_manifest, merge_source_chunks, select_chunks,
                                  sample_cabl_anomalies, assert_cabl_is_train_only, manifest_summary)
     recipe = config['datasets'][name]['detector']
+    threshold_normal_source = recipe.get('threshold_normal_source', 'training')
     args = arguments(source, recipe, device, 1 if command == 'smoke' else epochs)
     source.seed_everything(args.random_seed)
     source.dgl.seed(args.random_seed)
@@ -93,6 +95,7 @@ def run(config, name, command, output, device='cpu', epochs=None):
                                                           for row in manifest['records']}),
                'contrastive_mode': args.contrastive_mode, 'sampled_training_anomaly_ids': sampled,
                'threshold_percentile': args.threshold_percentile,
+               'threshold_normal_source': threshold_normal_source,
                'test_data_used_for_smoke': False, 'command': command}
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
@@ -117,11 +120,11 @@ def run(config, name, command, output, device='cpu', epochs=None):
     normal_loader = source.make_loader(normal_eval, args)
     val_anomaly = make(_take(select_chunks(all_chunks, manifest, 'validation', label=1), limit))
     val_anomaly_loader = source.make_loader(val_anomaly, args)
-    if args.selection_normal_source == 'validation':
-        reference = make(_take(select_chunks(all_chunks, manifest, 'validation', label=0), limit))
-        reference_loader = source.make_loader(reference, args)
-    else:
-        reference_loader = normal_loader
+    normal_references = {'training': normal_loader}
+    if 'validation' in (args.selection_normal_source, threshold_normal_source):
+        val_normal = make(_take(select_chunks(all_chunks, manifest, 'validation', label=0), limit))
+        normal_references['validation'] = source.make_loader(val_normal, args)
+    reference_loader = normal_references[args.selection_normal_source]
     # Match the original re-seeding immediately before construction.
     source.seed_everything(args.initialization_seed)
     source.dgl.seed(args.initialization_seed)
@@ -135,12 +138,18 @@ def run(config, name, command, output, device='cpu', epochs=None):
                                if isinstance(layer, torch.nn.Conv1d)]
     selection = source.train_validation_selected_model(model, train_loader, reference_loader,
                                                         val_anomaly_loader, args, str(output))
-    threshold, _ = source.training_normal_threshold(model, normal_loader, args.threshold_percentile)
+    if threshold_normal_source == 'validation':
+        reference_scores, labels = source.collect_scores(model, normal_references['validation'])
+        if not len(reference_scores) or np.any(labels != 0):
+            raise ValueError('Validation threshold requires normal validation windows')
+        threshold = float(np.percentile(reference_scores, args.threshold_percentile))
+    else:
+        threshold, _ = source.training_normal_threshold(model, normal_loader, args.threshold_percentile)
     model.set_threshold(threshold)
     checkpoint = {'schema_version': 'dart-native-v2', 'dataset': name, 'stage': 'detector',
                   'config_sha256': fingerprint(config), 'arguments': vars(args),
                   'metadata': metadata, 'model_state': model.state_dict(), 'threshold': threshold,
-                  'training_mode': command, 'selection': selection}
+                  'threshold_normal_source': threshold_normal_source, 'training_mode': command, 'selection': selection}
     path = output / 'detector.pt'
     torch.save(checkpoint, path)
     restored, _ = restore(source, config, name, path, device)

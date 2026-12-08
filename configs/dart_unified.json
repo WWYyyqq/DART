@@ -1,0 +1,18 @@
+{
+  "base": "dart_native.json",
+  "dataset_overrides": {
+    "D1": {
+      "detector": {
+        "parameters": {
+          "selection_normal_source": "training"
+        }
+      },
+      "localizer": {
+        "parameters": {
+          "enable_modality_gate": false,
+          "modality_gate_fusion_mode": "encoded"
+        }
+      }
+    }
+  }
+}

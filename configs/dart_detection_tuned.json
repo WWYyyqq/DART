@@ -1,0 +1,44 @@
+{
+  "base": "dart_native.json",
+  "dataset_overrides": {
+    "D1": {
+      "detector": {
+        "parameters": {
+          "selection_normal_source": "training",
+          "anomaly_ratio": 0.605,
+          "batch_size": 16,
+          "epochs": 100,
+          "threshold_percentile": 82.5,
+          "use_metric_local_score": true,
+          "metric_score_weight": 1.0,
+          "use_discriminative_head": true,
+          "discriminative_head_input": "temporal",
+          "discriminative_loss_weight": 2.0,
+          "discriminative_score_weight": 1.0
+        },
+        "threshold_normal_source": "validation",
+        "cabl_data": "/home/wyq111/shiyan/TGSphere_REACR/results/dart_detection_target_20261208_200706_fulltrain/view_robust_64"
+      },
+      "localizer": {
+        "parameters": {
+          "enable_modality_gate": false,
+          "modality_gate_fusion_mode": "encoded"
+        },
+        "calibration": {
+          "n_estimators": 500
+        },
+        "neural_base_weight": 0.25
+      }
+    },
+    "SN": {
+      "detector": {
+        "parameters": {
+          "threshold_percentile": 95
+        }
+      },
+      "localizer": {
+        "neural_base_weight": 0.35
+      }
+    }
+  }
+}

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from dart.common import (
-    canonical_dataset, check_checkpoint, fingerprint, load_torch_checkpoint,
+    HISTORICAL_CONFIG, canonical_dataset, check_checkpoint, fingerprint, load_torch_checkpoint,
     read_config, save_json, verify_sources,
 )
 
@@ -96,5 +96,8 @@ if __name__ == '__main__':
     p.add_argument('--config', type=Path)
     p.add_argument('--dataset', nargs='+', default=['SN', 'TT', 'D1'])
     args = p.parse_args()
-    result = audit(args.output, read_config(args.config), map(canonical_dataset, args.dataset))
+    plan_path = args.output / 'plan.json'
+    plan = json.loads(plan_path.read_text()) if plan_path.is_file() else {}
+    config = read_config(args.config or plan.get('config') or HISTORICAL_CONFIG)
+    result = audit(args.output, config, map(canonical_dataset, args.dataset))
     print(json.dumps(result, ensure_ascii=False, indent=2))

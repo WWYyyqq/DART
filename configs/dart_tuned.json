@@ -1,0 +1,36 @@
+{
+  "base": "dart_native.json",
+  "dataset_overrides": {
+    "D1": {
+      "detector": {
+        "parameters": {
+          "selection_normal_source": "training",
+          "anomaly_ratio": 0.5,
+          "batch_size": 16,
+          "epochs": 100,
+          "threshold_percentile": 80
+        }
+      },
+      "localizer": {
+        "parameters": {
+          "enable_modality_gate": false,
+          "modality_gate_fusion_mode": "encoded"
+        },
+        "calibration": {
+          "n_estimators": 500
+        },
+        "neural_base_weight": 0.25
+      }
+    },
+    "SN": {
+      "detector": {
+        "parameters": {
+          "threshold_percentile": 85
+        }
+      },
+      "localizer": {
+        "neural_base_weight": 0.35
+      }
+    }
+  }
+}

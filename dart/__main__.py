@@ -15,9 +15,9 @@ def main():
     p.add_argument('--dataset', nargs='+', default=['SN', 'TT', 'D1'])
     p.add_argument('--stage', choices=('both', 'detector', 'localizer'), default='both')
     p.add_argument('--config', type=Path, default=DEFAULT_CONFIG)
-    p.add_argument('--output', type=Path, default=ROOT / 'results/dart_native_v02')
-    p.add_argument('--d1-detector', choices=('amplitude', 'cabl'), default='amplitude',
-                   help='D1 detector profile; amplitude is the default and runs on CPU')
+    p.add_argument('--output', type=Path, default=ROOT / 'results/dart_unified')
+    p.add_argument('--d1-detector', choices=('amplitude', 'cabl'), default='cabl',
+                   help='D1 detector profile; CABL is the default, amplitude is a CPU comparison')
     p.add_argument('--epochs', type=int, help='debug override for neural training stages')
     p.add_argument('--device', default='cpu')
     args = p.parse_args()
@@ -47,8 +47,13 @@ def main():
                 cmd += ['--epochs', str(args.epochs)]
             jobs.append({'dataset': name, 'stage': stage, 'backend': backend,
                          'device': device, 'output': str(output), 'command': cmd})
-    args.output.mkdir(parents=True, exist_ok=True)
+    for job in jobs:
+        output = Path(job['output'])
+        # Preserve checkpoints and the configuration needed to audit them.
+        if any((output / name).exists() for name in ('detector.pt', 'detector.joblib', 'localizer.pt')):
+            raise FileExistsError('Choose a fresh --output; preserving existing checkpoint: ' + str(output))
     plan = {'model': model, 'command': args.command, 'jobs': jobs,
+            'config': str(args.config.resolve()),
             'data_copied': False, 'protocol': 'native per-stage baselines; no shared-split E2E score asserted',
             'smoke': 'bounded train/validation subsets; no held-out test inference; not a performance experiment'}
     save_json(args.output / 'plan.json', plan)
@@ -56,11 +61,6 @@ def main():
         for job in jobs:
             print(job['dataset'], job['stage'], '->', job['output'])
         return
-    for job in jobs:
-        output = Path(job['output'])
-        # Never overwrite completed checkpoints, including smoke runs.
-        if any((output / name).exists() for name in ('detector.pt', 'detector.joblib', 'localizer.pt')):
-            raise FileExistsError('Choose a fresh --output; preserving existing checkpoint: ' + str(output))
     save_json(args.output / 'run_status.json', {'status': 'running', 'command': args.command,
               'model': model, 'stages': len(jobs), 'full_e2e_evaluation': False})
     for job in jobs:
